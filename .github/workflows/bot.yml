@@ -1,0 +1,22 @@
+name: WhatsApp Bot
+on:
+  workflow_dispatch: # تشغيل يدوي من المتصفح
+  schedule:
+    - cron: '0 */5 * * *' # إعادة تشغيل كل 5 ساعات
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pip
+          pip3 install yt-dlp
+          npm install
+      - name: Start Bot
+        run: timeout 4.5h node index.js || true
