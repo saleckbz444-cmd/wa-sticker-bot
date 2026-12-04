@@ -1,22 +1,27 @@
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
 const ffmpeg = require('fluent-ffmpeg');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execSync } = require('child_process');
+const qrcode = require('qrcode-terminal');
 
 const TMP = path.join(os.tmpdir(), 'wa-sticker-bot');
 fs.mkdirSync(TMP, { recursive: true });
 
 const client = new Client({
   authStrategy: new LocalAuth(),
-  puppeteer: { headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] }
+  puppeteer: { 
+    headless: true, 
+    args: ['--no-sandbox', '--disable-setuid-sandbox'] 
+  }
 });
 
 client.on('qr', qr => {
-  console.log('امسح QR برقم واتساب البوت:');
-  qrcode.generate(qr, { small: true });
+  console.log('\n=============================================');
+  console.log('🔗 رابط ربط واتساب (افتحه من متصفح تلفونك):');
+  console.log(`https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(qr)}`);
+  console.log('=============================================\n');
 });
 
 client.on('ready', () => console.log('✅ البوت جاهز'));
