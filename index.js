@@ -4,7 +4,6 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execSync } = require('child_process');
-const qrcode = require('qrcode-terminal');
 
 const TMP = path.join(os.tmpdir(), 'wa-sticker-bot');
 fs.mkdirSync(TMP, { recursive: true });
