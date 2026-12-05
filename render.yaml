@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: wa-sticker-bot
+    env: node
+    buildCommand: npm install && npx puppeteer browsers install chrome
+    startCommand: node index.js
