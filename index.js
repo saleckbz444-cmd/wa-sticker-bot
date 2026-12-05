@@ -1,7 +1,6 @@
 const http = require('http');
 const PORT = process.env.PORT || 10000;
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
 const ffmpeg = require('fluent-ffmpeg');
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +14,17 @@ const client = new Client({
   authStrategy: new LocalAuth(),
   puppeteer: { 
     headless: true, 
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] 
+    args: [
+      '--no-sandbox', 
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-accelerated-2d-canvas',
+      '--no-first-run',
+      '--no-zygote',
+      '--disable-gpu'
+    ],
+    // هنا بنحدد المسار بتاع كروم اللي Render بينزله
+    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined
   }
 });
 
