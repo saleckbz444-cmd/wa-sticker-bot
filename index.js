@@ -1,85 +1,46 @@
-const http = require('http');
-const PORT = process.env.PORT || 10000;
-const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
+const { Telegraf } = require('telegraf');
 const ffmpeg = require('fluent-ffmpeg');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync } = require('child_process');
+const http = require('http');
 
-const TMP = path.join(os.tmpdir(), 'wa-sticker-bot');
+// التوكن بتاعك
+const BOT_TOKEN = '9204948261:AAFY1jYYYdxCnYmq_sVCkY365p4tCW0aH4s';
+
+const bot = new Telegraf(BOT_TOKEN);
+const TMP = path.join(os.tmpdir(), 'tg-sticker-bot');
 fs.mkdirSync(TMP, { recursive: true });
 
-const client = new Client({
-  authStrategy: new LocalAuth(),
-  puppeteer: { 
-    headless: true, 
-    args: [
-      '--no-sandbox', 
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-accelerated-2d-canvas',
-      '--no-first-run',
-      '--no-zygote',
-      '--disable-gpu'
-    ],
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-  }
+// أمر البدء
+bot.start((ctx) => {
+  ctx.reply('أهلاً بك! ابعتلي أي فيديو أو صورة وأنا هحولها لستيكر فوراً.');
 });
 
-client.on('qr', qr => {
-  console.log('\n=============================================');
-  console.log('🔗 رابط ربط واتساب (افتحه من متصفح تلفونك):');
-  console.log(`https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(qr)}`);
-  console.log('=============================================\n');
-});
-
-client.on('ready', () => console.log('✅ البوت جاهز'));
-
-client.on('message', async (msg) => {
+// استقبال الفيديوهات
+bot.on('video', async (ctx) => {
   try {
-    const chat = await msg.getChat();
-    if (!chat.isGroup && msg.from === 'status@broadcast') return; 
-
-    const text = (msg.body || '').toLowerCase();
+    const msg = await ctx.reply('⏳ جاري التحويل...');
+    const fileId = ctx.message.video.file_id;
+    const link = await ctx.telegram.getFileLink(fileId);
+    
     const id = Date.now();
+    const inPath = path.join(TMP, `${id}.mp4`);
+    const outPath = path.join(TMP, `${id}.webp`);
 
-    // 1. دعم رابط إنستجرام
-    if (text.includes('instagram.com/reel') || text.includes('instagram.com/p/')) {
-      await msg.reply('⏳ جاري تحميل الفيديو من Instagram وتحويله لستيكر...');
-      
-      const outVid = path.join(TMP, `${id}.mp4`);
-      const outSticker = path.join(TMP, `${id}.webp`);
+    const res = await fetch(link.href);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    fs.writeFileSync(inPath, buffer);
 
-      try {
-        execSync(`yt-dlp -o "${outVid}" "${text}"`, { stdio: 'ignore' });
-        await toSticker(outVid, outSticker);
-        const sticker = MessageMedia.fromFilePath(outSticker);
-        await msg.reply(sticker, undefined, { sendMediaAsSticker: true });
-        fs.unlinkSync(outVid); fs.unlinkSync(outSticker);
-      } catch (e) {
-        await msg.reply('❌ فشل تحميل الرابط.');
-      }
-      return;
-    }
+    await toSticker(inPath, outPath);
+    await ctx.replyWithSticker({ source: outPath });
 
-    // 2. دعم الفيديو المباشر مع /sa
-    if (text.includes('/sa') && msg.hasMedia) {
-      const media = await msg.downloadMedia();
-      if (media.mimetype.startsWith('video/')) {
-        const inPath = path.join(TMP, `${id}.mp4`);
-        const outPath = path.join(TMP, `${id}.webp`);
-        
-        fs.writeFileSync(inPath, Buffer.from(media.data, 'base64'));
-        await toSticker(inPath, outPath);
-        const sticker = MessageMedia.fromFilePath(outPath);
-        await msg.reply(sticker, undefined, { sendMediaAsSticker: true });
-        
-        fs.unlinkSync(inPath); fs.unlinkSync(outPath);
-      }
-    }
+    fs.unlinkSync(inPath); fs.unlinkSync(outPath);
+    ctx.deleteMessage(msg.message_id);
+
   } catch (err) {
-    console.error('خطأ:', err);
+    console.error(err);
+    ctx.reply('❌ فشل تحويل الفيديو.');
   }
 });
 
@@ -99,7 +60,8 @@ function toSticker(inPath, outPath) {
   });
 }
 
-// فتح باب وهمي عشان Render يرضى يشغل البوت
+// سيرفر وهمي عشان Render ميفصلش
+const PORT = process.env.PORT || 10000;
 http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Bot is running!\n');
@@ -107,4 +69,5 @@ http.createServer((req, res) => {
   console.log(`Server listening on port ${PORT}`);
 });
 
-client.initialize();
+bot.launch();
+console.log('✅ بوت تيليجرام شغّال');
