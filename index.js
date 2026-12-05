@@ -1,3 +1,5 @@
+const http = require('http');
+const PORT = process.env.PORT || 10000;
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 const ffmpeg = require('fluent-ffmpeg');
 const fs = require('fs');
@@ -21,7 +23,6 @@ const client = new Client({
       '--no-zygote',
       '--disable-gpu'
     ],
-    // محاكاة متصفح حقيقي عشان نتجاوز رفض واتساب
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
   }
 });
@@ -97,5 +98,13 @@ function toSticker(inPath, outPath) {
       .save(outPath);
   });
 }
+
+// فتح باب وهمي عشان Render يرضى يشغل البوت
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('Bot is running!\n');
+}).listen(PORT, () => {
+  console.log(`Server listening on port ${PORT}`);
+});
 
 client.initialize();
