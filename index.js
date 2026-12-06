@@ -1,88 +1,101 @@
-const http = require('http');
-const PORT = process.env.PORT || 10000;
-const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
-const ffmpeg = require('fluent-ffmpeg');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const { execSync } = require('child_process');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require("@whiskeysockets/baileys");
+const { Boom } = require("@hapi/boom");
+const pino = require("pino");
+const ffmpeg = require("fluent-ffmpeg");
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+const http = require("http");
+const { execSync } = require("child_process");
 
+const PORT = process.env.PORT || 10000;
+const PHONE_NUMBER = process.env.PHONE_NUMBER; // هياخد الرقم من Render
 const TMP = path.join(os.tmpdir(), 'wa-sticker-bot');
 fs.mkdirSync(TMP, { recursive: true });
 
-const client = new Client({
-  authStrategy: new LocalAuth(),
-  puppeteer: { 
-    headless: true, 
-    args: [
-      '--no-sandbox', 
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-accelerated-2d-canvas',
-      '--no-first-run',
-      '--no-zygote',
-      '--disable-gpu'
-    ],
-    // هنا بنحدد المسار بتاع كروم اللي Render بينزله
-    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined
+// السيرفر الوهمي عشان Render ميقفلش
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('Bot is running!\n');
+}).listen(PORT, () => {
+  console.log(`Server listening on port ${PORT}`);
+});
+
+async function startBot() {
+  const { state, saveCreds } = await useMultiFileAuthState('session');
+
+  const sock = makeWASocket({
+    auth: state,
+    printQRInTerminal: false,
+    logger: pino({ level: "silent" }),
+    browser: ["Ubuntu", "Chrome", "20.0.04"]
+  });
+
+  sock.ev.on('creds.update', saveCreds);
+
+  // الربط بالكود بدل الـ QR
+  if (!sock.authState.creds.registered && PHONE_NUMBER) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(PHONE_NUMBER);
+        console.log(`\n=============================================`);
+        console.log(`🔑 كود الربط الخاص بك: ${code}`);
+        console.log(`=============================================\n`);
+      } catch (err) {
+        console.log("خطأ في طلب الكود:", err.message);
+      }
+    }, 3000);
   }
-});
 
-client.on('qr', qr => {
-  console.log('\n=============================================');
-  console.log('🔗 رابط ربط واتساب (افتحه من متصفح تلفونك):');
-  console.log(`https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(qr)}`);
-  console.log('=============================================\n');
-});
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'close') {
+      const shouldReconnect = (lastDisconnect?.error instanceof Boom)?.output?.statusCode !== DisconnectReason.loggedOut;
+      if (shouldReconnect) startBot();
+    } else if (connection === 'open') {
+      console.log('✅ البوت جاهز');
+    }
+  });
 
-client.on('ready', () => console.log('✅ البوت جاهز'));
+  sock.ev.on('messages.upsert', async ({ messages }) => {
+    const msg = messages[0];
+    if (!msg.message || msg.key.fromMe) return;
 
-client.on('message', async (msg) => {
-  try {
-    const chat = await msg.getChat();
-    if (!chat.isGroup && msg.from === 'status@broadcast') return; 
+    const chatId = msg.key.remoteJid;
+    const text = msg.message.conversation || msg.message.extendedTextMessage?.text || "";
+    const isGroup = chatId.endsWith('@g.us');
+    if (!isGroup) return;
 
-    const text = (msg.body || '').toLowerCase();
     const id = Date.now();
 
-    // 1. دعم رابط إنستجرام
+    // 1. تحويل رابط إنستجرام
     if (text.includes('instagram.com/reel') || text.includes('instagram.com/p/')) {
-      await msg.reply('⏳ جاري تحميل الفيديو من Instagram وتحويله لستيكر...');
-      
+      await sock.sendMessage(chatId, { text: '⏳ جاري تحميل الفيديو...' }, { quoted: msg });
       const outVid = path.join(TMP, `${id}.mp4`);
       const outSticker = path.join(TMP, `${id}.webp`);
-
       try {
         execSync(`yt-dlp -o "${outVid}" "${text}"`, { stdio: 'ignore' });
         await toSticker(outVid, outSticker);
-        const sticker = MessageMedia.fromFilePath(outSticker);
-        await msg.reply(sticker, undefined, { sendMediaAsSticker: true });
+        await sock.sendMessage(chatId, { sticker: fs.readFileSync(outSticker) }, { quoted: msg });
         fs.unlinkSync(outVid); fs.unlinkSync(outSticker);
       } catch (e) {
-        await msg.reply('❌ فشل تحميل الرابط.');
+        await sock.sendMessage(chatId, { text: '❌ فشل تحميل الرابط.' }, { quoted: msg });
       }
       return;
     }
 
-    // 2. دعم الفيديو المباشر مع /sa
-    if (text.includes('/sa') && msg.hasMedia) {
-      const media = await msg.downloadMedia();
-      if (media.mimetype.startsWith('video/')) {
-        const inPath = path.join(TMP, `${id}.mp4`);
-        const outPath = path.join(TMP, `${id}.webp`);
-        
-        fs.writeFileSync(inPath, Buffer.from(media.data, 'base64'));
-        await toSticker(inPath, outPath);
-        const sticker = MessageMedia.fromFilePath(outPath);
-        await msg.reply(sticker, undefined, { sendMediaAsSticker: true });
-        
-        fs.unlinkSync(inPath); fs.unlinkSync(outPath);
-      }
+    // 2. تحويل الفيديو مع /sa
+    if (text.includes('/sa') && msg.message.videoMessage) {
+      const buffer = await sock.downloadMediaMessage(msg);
+      const inPath = path.join(TMP, `${id}.mp4`);
+      const outPath = path.join(TMP, `${id}.webp`);
+      fs.writeFileSync(inPath, buffer);
+      await toSticker(inPath, outPath);
+      await sock.sendMessage(chatId, { sticker: fs.readFileSync(outPath) }, { quoted: msg });
+      fs.unlinkSync(inPath); fs.unlinkSync(outPath);
     }
-  } catch (err) {
-    console.error('خطأ:', err);
-  }
-});
+  });
+}
 
 function toSticker(inPath, outPath) {
   return new Promise((resolve, reject) => {
@@ -100,12 +113,4 @@ function toSticker(inPath, outPath) {
   });
 }
 
-// السيرفر الوهمي عشان Render
-http.createServer((req, res) => {
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Bot is running!\n');
-}).listen(PORT, () => {
-  console.log(`Server listening on port ${PORT}`);
-});
-
-client.initialize();
+startBot();
